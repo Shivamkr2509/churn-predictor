@@ -9,7 +9,12 @@ import numpy as np
 import pandas as pd
 
 from src.features import build_customer_features
-from src.modeling import CategoryPriceRatioTransformer, evaluate_churn_predictions
+from src.modeling import (
+    CategoryPriceRatioTransformer,
+    bootstrap_churn_metrics,
+    build_rfm_logreg_baseline,
+    evaluate_churn_predictions,
+)
 from src.predict import score_customers
 from src.targets import SplitConfig, build_churn_cohort, save_churn_cohort, validate_cohort_splits
 from src.train import train_and_evaluate
@@ -276,6 +281,30 @@ class TestChurnPipelineInvariants(unittest.TestCase):
             )
             self.assertEqual(len(preds), 30)
             self.assertEqual(int(preds["target_top_10pct"].sum()), 3)
+
+    def test_bootstrap_churn_metrics_and_rfm_baseline(self) -> None:
+        rng = np.random.default_rng(7)
+        y_true = np.array([0] * 15 + [1] * 85, dtype=int)
+        # Assign higher churn probability (lower retention propensity) to majority class y=1
+        p_churn = np.concatenate([rng.uniform(0.60, 0.85, size=15), rng.uniform(0.75, 0.99, size=85)])
+        ci_tbl = bootstrap_churn_metrics(y_true, p_churn, n_bootstrap=100, random_state=42)
+        for metric_name, (pt, lo, hi) in ci_tbl.items():
+            self.assertLessEqual(lo, pt, msg=f"{metric_name} lower CI > point")
+            self.assertLessEqual(pt, hi, msg=f"{metric_name} point > upper CI")
+            self.assertGreater(ci_tbl["lift_retained_at_10pct"][1], 1.0)
+
+        X_rfm = pd.DataFrame(
+            {
+                "recency_at_obs_days": rng.uniform(7, 30, size=100),
+                "obs_total_orders": np.concatenate([np.full(15, 2), np.ones(85)]),
+                "total_spend": rng.uniform(30, 500, size=100),
+                "ignored_col": rng.normal(size=100),
+            }
+        )
+        rfm_pipe = build_rfm_logreg_baseline(max_iter=200).fit(X_rfm, y_true)
+        probs = rfm_pipe.predict_proba(X_rfm)[:, 1]
+        self.assertEqual(probs.shape, (100,))
+        self.assertTrue(np.all((probs >= 0.0) & (probs <= 1.0)))
 
     def test_saved_processed_cohort_if_present(self) -> None:
         cohort_path = Path("data/processed/customer_cohort_splits.csv")

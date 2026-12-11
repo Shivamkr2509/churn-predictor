@@ -11,6 +11,7 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier, VotingClassifier
 from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     average_precision_score,
     brier_score_loss,
@@ -246,3 +247,66 @@ def build_final_ensemble(
         voting="soft",
         weights=[0.40, 0.25, 0.20, 0.15],
     )
+
+
+RFM_BASELINE_COLS = ["recency_at_obs_days", "obs_total_orders", "total_spend"]
+
+
+def build_rfm_logreg_baseline(max_iter: int = 1000) -> Pipeline:
+    """Minimal 3-feature RFM + logistic regression baseline without TargetEncoder."""
+    rfm_prep = ColumnTransformer(
+        transformers=[
+            (
+                "rfm",
+                Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", StandardScaler())]),
+                RFM_BASELINE_COLS,
+            )
+        ],
+        remainder="drop",
+    )
+    return Pipeline([("prep", rfm_prep), ("clf", LogisticRegression(max_iter=max_iter, random_state=42))])
+
+
+def bootstrap_churn_metrics(
+    y_true_churned: np.ndarray,
+    p_churned: np.ndarray,
+    n_bootstrap: int = 2000,
+    top_frac: float = 0.10,
+    ci: float = 0.95,
+    random_state: int = 42,
+) -> dict[str, tuple[float, float, float]]:
+    """Return stratified bootstrap point estimates and percentile CIs for key test metrics."""
+    y_arr = np.asarray(y_true_churned, dtype=int)
+    p_arr = np.asarray(p_churned, dtype=float)
+    point = evaluate_churn_predictions(y_arr, p_arr, top_frac=top_frac)
+
+    pos_idx = np.flatnonzero(y_arr == 0)  # retained minority class
+    neg_idx = np.flatnonzero(y_arr == 1)  # churned majority class
+    if len(pos_idx) == 0 or len(neg_idx) == 0:
+        raise ValueError("Both retained (0) and churned (1) samples are required for stratified bootstrap.")
+
+    rng = np.random.default_rng(random_state)
+    metric_names = ("roc_auc", "pr_auc_retained", "recall_retained_at_10pct", "lift_retained_at_10pct")
+    samples: dict[str, list[float]] = {m: [] for m in metric_names}
+
+    for _ in range(n_bootstrap):
+        b_idx = np.concatenate(
+            [
+                rng.choice(pos_idx, size=len(pos_idx), replace=True),
+                rng.choice(neg_idx, size=len(neg_idx), replace=True),
+            ]
+        )
+        m = evaluate_churn_predictions(y_arr[b_idx], p_arr[b_idx], top_frac=top_frac)
+        for name in metric_names:
+            samples[name].append(m[name])
+
+    alpha = (1.0 - ci) / 2.0
+    low_q, high_q = 100.0 * alpha, 100.0 * (1.0 - alpha)
+    return {
+        name: (
+            point[name],
+            float(np.percentile(samples[name], low_q)),
+            float(np.percentile(samples[name], high_q)),
+        )
+        for name in metric_names
+    }

@@ -281,4 +281,24 @@ A living chronological record of everything done in this project: actions taken,
     - `test_after_train_val_refit` (`production_model.joblib`, refit on `train+val` `n=38,411`): `roc_auc = 0.5752`, `pr_auc_retained = 0.0193`, `pr_auc_churned = 0.9880`, `brier = 0.0146`, `log_loss = 0.0771`, `recall_retained_at_10pct = 15.52%`, `lift_retained_at_10pct = 1.5519x` (improved top-decile campaign lift and log-loss vs train-only fit, at the cost of lower overall ROC-AUC).
   - Notebooks `03_features.ipynb`, `04_modeling.ipynb`, and `05_evaluation.ipynb` re-executed with `exit code 0`, matching `val_model_comparison.csv` and `test_evaluation.csv`.
   - `git status --short --ignored`: confirmed `.gitignore` excludes `.venv/`, `data/`, `src/__pycache__/`, and `tests/__pycache__/`, ready for initial commit whenever desired.
-- **Next step:** All planned engineering, testing, notebook sync, documentation, and Git initialization tasks are complete. Optional next actions: review and stage an initial commit (`git add . ; git commit`) or wire `src.predict` with `production_model.joblib` / `best_model.joblib` for batch scoring.
+- **Next step:** Completed in Phase 8 below (RFM baseline progression, stratified bootstrap 95% CIs, and explicit limitations in `README.md`).
+
+---
+
+## Phase 8 — Baseline Progression, Bootstrap Uncertainty, and Limitations
+
+### Step 8.1 — Add Minimal RFM Baseline, Single-RF Comparison, Stratified Bootstrap CIs, and README Limitations
+- **What we did:**
+  1. Added `build_rfm_logreg_baseline` (`recency_at_obs_days`, `obs_total_orders`, `total_spend` -> median imputer -> `StandardScaler` -> `LogisticRegression`) and `bootstrap_churn_metrics` (2,000 stratified resamples preserving the exact minority prevalence) to `src/modeling.py`.
+  2. Added `test_bootstrap_churn_metrics_and_rfm_baseline` to `tests/test_pipeline.py` verifying CI bounds ordering and RFM baseline output shape/probabilities.
+  3. Updated `notebooks/05_evaluation.ipynb` Cell 1 and re-executed the notebook to benchmark `dummy_prior`, `rfm_logreg`, `logreg_te100`, single `rf_te50`, and `ensemble_rf_brf_xgb` on held-out `test` with 95% bootstrap CIs saved to `data/processed/test_evaluation.csv` and `data/processed/test_bootstrap_ci.csv`.
+  4. Updated `README.md` to clarify the `3.00%` all-time repeat rate vs `~1.5%` post-`t_obs` 180-day retention window, add the full baseline progression + bootstrap CI table, and add a candid **Limitations & Signal Ceiling** section.
+- **Result / Verification:**
+  - `python -m unittest discover -s tests -v`: **all 7 tests passed in `8.377s`**.
+  - Held-out `test` (`n=11,701`, `174` retained = `1.49%`) with 95% stratified bootstrap CIs (`n_bootstrap=2000`):
+    - `rfm_logreg`: `roc_auc = 0.5457` `[0.5040, 0.5878]`, `pr_auc_retained = 0.0173` `[0.0151, 0.0224]`, `lift@10% = 1.03x` `[0.63x, 1.55x]`
+    - `logreg_te100`: `roc_auc = 0.5641` `[0.5218, 0.6079]`, `pr_auc_retained = 0.0192` `[0.0163, 0.0277]`, `lift@10% = 1.09x` `[0.69x, 1.61x]`
+    - `rf_te50`: `roc_auc = 0.5771` `[0.5354, 0.6183]`, `pr_auc_retained = 0.0190` `[0.0165, 0.0245]`, `lift@10% = 1.44x` `[0.92x, 2.01x]`
+    - `ensemble_rf_brf_xgb`: `roc_auc = 0.5920` `[0.5516, 0.6334]`, `pr_auc_retained = 0.0201` `[0.0174, 0.0257]`, `lift@10% = 1.49x` `[0.98x, 2.07x]`
+  - Interpretation: Global discrimination (`ROC-AUC` and `PR-AUC`) is statistically above chance and strictly improves from minimal RFM (`0.5457`) through single RF (`0.5771`) to the ensemble (`0.5920`), whereas the `lift@10%` CI (`[0.98x, 2.07x]`) touches `1.0x` due to the small held-out positive count (`174` positives, `26` top-decile hits).
+- **Next step:** Commit and push updated evaluation code, tests, notebooks, `README.md`, and `PROJECT_LOG.md` to GitHub (`origin/main`).
